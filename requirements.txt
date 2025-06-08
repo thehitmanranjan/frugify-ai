@@ -3,4 +3,4 @@ uvicorn
 asyncpg
 sqlalchemy
 python-dotenv
-google-generativeai
+openai

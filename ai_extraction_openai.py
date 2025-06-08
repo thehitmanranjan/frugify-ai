@@ -1,8 +1,16 @@
 import openai
 import os
+from dotenv import load_dotenv
 
-# Set your OpenAI API key
-client = openai.OpenAI(api_key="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")
+# Load environment variables from .env file
+load_dotenv()
+
+# Fetch OpenAI API key from environment variable
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+if not OPENAI_API_KEY:
+    raise ValueError("OPENAI_API_KEY not found in environment variables. Please set it in your .env file.")
+
+client = openai.OpenAI(api_key=OPENAI_API_KEY)
 
 
 def extract_transactions(text, categories):
