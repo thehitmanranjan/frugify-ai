@@ -1,6 +1,7 @@
 import openai
 import os
 from dotenv import load_dotenv
+import datetime
 
 # Load environment variables from .env file
 load_dotenv()
@@ -14,8 +15,11 @@ client = openai.OpenAI(api_key=OPENAI_API_KEY)
 
 
 def extract_transactions(text, categories):
+    today = datetime.date.today().strftime('%Y-%m-%d')
     prompt = f"""
 You are an expert financial assistant.
+
+Today's date is {today}.
 
 Given the input text below, extract all transactions mentioned.  
 For each transaction, extract:
