@@ -2,6 +2,7 @@ import openai
 import os
 from dotenv import load_dotenv
 import datetime
+import pytz
 
 # Load environment variables from .env file
 load_dotenv()
@@ -15,7 +16,9 @@ client = openai.OpenAI(api_key=OPENAI_API_KEY)
 
 
 def extract_transactions(text, categories):
-    today = datetime.date.today().strftime('%Y-%m-%d')
+    # Set timezone to Indian Standard Time (IST)
+    ist = pytz.timezone('Asia/Kolkata')
+    today = datetime.datetime.now(ist).strftime('%Y-%m-%d')
     prompt = f"""
 You are an expert financial assistant.
 
