@@ -4,6 +4,7 @@ from app.db.session import SessionLocal
 from app.services.ai_extraction_service import AIExtractionService
 from app.schemas.transaction import TransactionOut
 from typing import List
+from app.util.security import verify_jwt_token
 
 router = APIRouter()
 
@@ -15,9 +16,10 @@ def get_db():
         db.close()
 
 @router.post("/createTransaction", response_model=List[TransactionOut])
-def create_transaction_ai(request: dict, db: Session = Depends(get_db)):
+def create_transaction_ai(request: dict, db: Session = Depends(get_db), payload = Depends(verify_jwt_token)):
     text = request.get("text")
-    user_id = request.get("userId")
+    user_id = payload["id"]
+
     if not text or not user_id:
         raise HTTPException(status_code=400, detail="text and userId are required")
     service = AIExtractionService(db)
