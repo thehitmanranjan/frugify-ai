@@ -5,8 +5,7 @@ from app.db.session import SessionLocal
 from sqlalchemy.orm import Session as OrmSession
 from app.schemas.transaction import TransactionCreate
 from typing import List
-from ai_extraction_openai import extract_transactions
-
+from app.llm.ai_extraction_openai import extract_transactions
 class AIExtractionService:
     def __init__(self, db: OrmSession):
         self.db = db
