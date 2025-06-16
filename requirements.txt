@@ -10,3 +10,4 @@ pytz
 langchain
 chromadb
 tiktoken
+langchain-openai

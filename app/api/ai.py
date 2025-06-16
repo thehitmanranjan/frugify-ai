@@ -52,37 +52,6 @@ def get_db():
     finally:
         db.close()
 
-# Existing endpoint - ensure it's not disturbed
-@router.post("/createTransaction", response_model=List[TransactionOut])
-def create_transaction_ai(request: Dict[str, str], db: Session = Depends(get_db), payload: dict = Depends(verify_jwt_token)): # type hint for request as Dict
-    text = request.get("text")
-    user_id_from_token = payload.get("id")
-
-    if not text:
-        raise HTTPException(status_code=400, detail="Text for transaction extraction is required.")
-    if not user_id_from_token: # verify_jwt_token should handle unauthorized access
-         raise HTTPException(status_code=401, detail="User ID not found in token or token is invalid.")
-
-    try:
-        user_id = int(user_id_from_token)
-    except ValueError:
-        logger.warning(f"Invalid user ID format in token: {user_id_from_token} for /createTransaction")
-        raise HTTPException(status_code=400, detail="Invalid user ID format in token.")
-
-    service = AIExtractionService(db)
-    try:
-        transactions = service.create_transactions_from_text(text, user_id)
-    except Exception as e:
-        logger.error(f"Error during transaction extraction for user {user_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="An error occurred during transaction processing.")
-
-    if not transactions: # This means service returned empty list or None
-        # Returning an empty list with 200 OK if no transactions were found might be better than 422.
-        # For now, maintaining the 422 for "no transactions extracted".
-        logger.info(f"No transactions extracted for user {user_id} from text: '{text[:100]}...'")
-        raise HTTPException(status_code=422, detail="No transactions were extracted from the provided text.")
-    return transactions
-
 # Pydantic model for the /ask request
 class AskRequest(BaseModel):
     query: str
@@ -164,3 +133,41 @@ Context from potentially relevant transactions (if any):
 
     # 7. Return the answer
     return {"answer": ai_answer}
+
+class CreateTransactionRequest(BaseModel):
+    text: str
+
+# Existing endpoint - ensure it's not disturbed
+@router.post("/createTransaction", response_model=List[TransactionOut], summary="Extract and create transactions from text", response_description="List of created transactions")
+def create_transaction_ai(
+    request: CreateTransactionRequest,  # Use Pydantic model for request body
+    db: Session = Depends(get_db),
+    payload: dict = Depends(verify_jwt_token)
+):
+    text = request.text
+    user_id_from_token = payload.get("id")
+
+    if not text:
+        raise HTTPException(status_code=400, detail="Text for transaction extraction is required.")
+    if not user_id_from_token: # verify_jwt_token should handle unauthorized access
+         raise HTTPException(status_code=401, detail="User ID not found in token or token is invalid.")
+
+    try:
+        user_id = int(user_id_from_token)
+    except ValueError:
+        logger.warning(f"Invalid user ID format in token: {user_id_from_token} for /createTransaction")
+        raise HTTPException(status_code=400, detail="Invalid user ID format in token.")
+
+    service = AIExtractionService(db)
+    try:
+        transactions = service.create_transactions_from_text(text, user_id)
+    except Exception as e:
+        logger.error(f"Error during transaction extraction for user {user_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="An error occurred during transaction processing.")
+
+    if not transactions: # This means service returned empty list or None
+        # Returning an empty list with 200 OK if no transactions were found might be better than 422.
+        # For now, maintaining the 422 for "no transactions extracted".
+        logger.info(f"No transactions extracted for user {user_id} from text: '{text[:100]}...'")
+        raise HTTPException(status_code=422, detail="No transactions were extracted from the provided text.")
+    return transactions
