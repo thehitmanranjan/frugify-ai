@@ -1,48 +1,110 @@
 # Service for AI extraction and transaction creation
 from app.models.transaction import Transaction
 from app.models.category import Category
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal # This import might be unused if not used elsewhere in the file.
 from sqlalchemy.orm import Session as OrmSession
-from app.schemas.transaction import TransactionCreate
+# from app.schemas.transaction import TransactionCreate # This import seems unused based on the provided code.
 from typing import List
-from ai_extraction_openai import extract_transactions
+from app.llm.ai_extraction_openai import extract_transactions
+from app.services.vector_store_service import VectorStoreService # New import
+import logging
+import datetime # Import datetime for date conversion
+
+logger = logging.getLogger(__name__)
 
 class AIExtractionService:
     def __init__(self, db: OrmSession):
         self.db = db
+        self.vector_store_service = VectorStoreService(db_session=db)
 
     def get_user_categories(self, user_id: int) -> List[Category]:
         return self.db.query(Category).filter(Category.user_id == user_id).all()
 
-    def get_category_id_by_name(self, user_id: int, name: str) -> int:
+    def get_category_id_by_name(self, user_id: int, name: str, is_default_fallback: bool = True) -> int: # Should return int or None
         cat = self.db.query(Category).filter(Category.user_id == user_id, Category.name == name).first()
         if cat:
             return cat.id
-        # fallback to default category
-        cat = self.db.query(Category).filter(Category.is_default == True, Category.name == name).first()
-        if cat:
-            return cat.id
-        return None
+
+        if is_default_fallback:
+            cat = self.db.query(Category).filter(Category.is_default == True, Category.name == name).first()
+            if cat:
+                return cat.id
+        return None # Explicitly return None if not found
 
     def create_transactions_from_text(self, text: str, user_id: int) -> List[Transaction]:
-        categories = self.get_user_categories(user_id)
-        category_names = [c.name for c in categories]
-        extracted = extract_transactions(text, category_names)
-        created = []
-        if not extracted:
+        user_specific_categories = self.get_user_categories(user_id)
+        category_names = [c.name for c in user_specific_categories]
+
+        if not category_names:
+            default_categories = self.db.query(Category).filter(Category.is_default == True).all()
+            category_names.extend([c.name for c in default_categories])
+            if category_names:
+                 logger.info(f"User {user_id} has no specific categories, using default categories for extraction: {category_names}")
+
+        if not category_names:
+            logger.warning(f"No categories available (user-specific or default) for extraction for user {user_id}. Cannot proceed.")
             return []
-        for t in extracted:
-            cat_id = self.get_category_id_by_name(user_id, t['category'])
-            if not cat_id:
+
+        extracted_data = extract_transactions(text, category_names)
+        created_transactions_list = []
+
+        if not extracted_data:
+            logger.info(f"No transactions extracted from text for user {user_id}.")
+            return []
+
+        for t_data in extracted_data:
+            category_name = t_data.get('category')
+            if not category_name:
+                logger.warning(f"Skipping transaction due to missing category name in extracted data for user {user_id}: {t_data}")
                 continue
-            tx = Transaction(
-                amount=t['amount'],
-                description=t.get('description'),
-                date=t.get('transaction_date'),
-                category_id=cat_id,
-                user_id=user_id
-            )
-            self.db.add(tx)
-            created.append(tx)
-        self.db.commit()
-        return created
+
+            cat_id = self.get_category_id_by_name(user_id, category_name, is_default_fallback=False)
+
+            if not cat_id:
+                cat_id = self.get_category_id_by_name(user_id, category_name, is_default_fallback=True)
+
+            if not cat_id:
+                logger.warning(f"Skipping transaction for user {user_id}. Category '{category_name}' not found. Data: {t_data}")
+                continue
+
+            try:
+                amount = float(t_data['amount'])
+                transaction_date_str = t_data.get('transaction_date')
+
+                # Convert date string to datetime object. Assuming YYYY-MM-DD format from extract_transactions
+                # If extract_transactions guarantees today's date if not found, this should be safe.
+                # Otherwise, more robust parsing or default might be needed.
+                if transaction_date_str:
+                    transaction_date = datetime.datetime.strptime(transaction_date_str, '%Y-%m-%d').date()
+                else:
+                    # Fallback to today if date is not provided, though extract_transactions should handle this
+                    transaction_date = datetime.date.today()
+
+
+                new_transaction = Transaction(
+                    amount=amount,
+                    description=t_data.get('description'),
+                    date=transaction_date,
+                    category_id=cat_id,
+                    user_id=user_id
+                )
+                self.db.add(new_transaction)
+                self.db.commit()
+                self.db.refresh(new_transaction)
+
+                logger.info(f"Transaction {new_transaction.id} created in DB for user {user_id}.")
+
+                try:
+                    self.vector_store_service.add_transaction_to_store(new_transaction, str(user_id))
+                except Exception as e_vs:
+                    logger.error(f"CRITICAL: Failed to add transaction {new_transaction.id} to vector store for user {user_id} after DB commit: {e_vs}. Data might be inconsistent.")
+
+                created_transactions_list.append(new_transaction)
+            except ValueError as ve:
+                logger.error(f"ValueError processing transaction data for user {user_id}. Data: {t_data}. Error: {ve}")
+                self.db.rollback()
+            except Exception as e_db:
+                logger.error(f"Error creating transaction in DB for user {user_id}. Data: {t_data}. Error: {e_db}")
+                self.db.rollback()
+
+        return created_transactions_list
