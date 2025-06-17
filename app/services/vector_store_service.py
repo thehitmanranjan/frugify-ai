@@ -1,6 +1,5 @@
 import chromadb
 from chromadb.utils import embedding_functions
-# from langchain_openai import OpenAIEmbeddings # Not used directly, using chromadb's helper
 import os
 from dotenv import load_dotenv
 from app.models.transaction import Transaction
@@ -16,13 +15,13 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 if not OPENAI_API_KEY:
-    # In a production system, you might handle this more gracefully or ensure it's always set
     raise ValueError("OPENAI_API_KEY not found in environment variables.")
 
-# Define the directory for ChromaDB persistence
-CHROMA_DATA_PATH = "chroma_data/"
-# Ensure the directory exists
-os.makedirs(CHROMA_DATA_PATH, exist_ok=True)
+# Cloud ChromaDB configuration
+CHROMA_CLOUD_HOST = os.getenv("CHROMA_CLOUD_HOST")  # e.g., 'https://api.chroma.com' or your cloud endpoint
+CHROMA_CLOUD_API_KEY = os.getenv("CHROMA_CLOUD_API_KEY")  # Optional, if your cloud instance requires auth
+if not CHROMA_CLOUD_HOST:
+    raise ValueError("CHROMA_CLOUD_HOST not found in environment variables.")
 
 
 def transaction_to_string(transaction: Transaction, db: Session) -> str:
@@ -42,7 +41,11 @@ def transaction_to_string(transaction: Transaction, db: Session) -> str:
 
 class VectorStoreService:
     def __init__(self, db_session: Session):
-        self.client = chromadb.PersistentClient(path=CHROMA_DATA_PATH)
+        # Use HttpClient for ChromaDB Cloud
+        client_kwargs = {"host": CHROMA_CLOUD_HOST}
+        if CHROMA_CLOUD_API_KEY:
+            client_kwargs["headers"] = {"Authorization": f"Bearer {CHROMA_CLOUD_API_KEY}"}
+        self.client = chromadb.HttpClient(**client_kwargs)
         try:
             self.openai_ef = embedding_functions.OpenAIEmbeddingFunction(
                 api_key=OPENAI_API_KEY,
@@ -50,8 +53,6 @@ class VectorStoreService:
             )
         except Exception as e:
             logger.error(f"Failed to initialize OpenAIEmbeddingFunction: {e}")
-            # Depending on the application's requirements, you might re-raise the error
-            # or handle it in a way that allows the app to continue without vector store functionality.
             raise
         self.db = db_session
 
