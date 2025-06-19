@@ -101,6 +101,27 @@ class VectorStoreService:
             logger.error(f"Error querying Chroma for user {user_id} with query '{query}': {e}")
             return []
 
+    def update_transaction_in_store(self, transaction: Transaction, user_id: str):
+        """
+        Updates an existing transaction in the vector store by deleting the old entry and adding the updated one.
+        """
+        if not self.openai_ef:
+            logger.error("OpenAIEmbeddingFunction not available. Cannot update transaction in store.")
+            return
+        try:
+            collection = self.get_or_create_collection(user_id)
+            # Delete the old entry
+            collection.delete(ids=[str(transaction.id)])
+            # Add the updated entry
+            doc_string = transaction_to_string(transaction, self.db)
+            collection.add(
+                documents=[doc_string],
+                ids=[str(transaction.id)]
+            )
+            logger.info(f"Updated in Chroma: User {user_id}, TX_ID {transaction.id}: {doc_string}")
+        except Exception as e:
+            logger.error(f"Error updating transaction {transaction.id} for user {user_id} in Chroma: {e}")
+
 if __name__ == '__main__':
     logger.info("VectorStoreService and transaction_to_string defined.")
     # Example usage placeholder, see previous thought block for a more detailed example.

@@ -29,7 +29,10 @@ For each transaction, extract:
 - transaction_date (in YYYY-MM-DD format, if no date mentioned, use today's date),
 - description (merchant or notes),
 - category (choose one from: {', '.join(categories)}),
-- amount (in numbers, Indian Rupees).
+- amount (in numbers, Indian Rupees),
+- transaction_type (infer one of: \"create\", \"edit\", \"delete\". Use \"create\" for new transactions, \"edit\" if the text indicates a modification, \"delete\" if the text indicates a removal/cancellation).
+
+IMPORTANT: The category field must be one of [{', '.join(categories)}]. Do NOT use 'Others'. Do NOT invent new categories. If none match exactly, pick the closest match from the list.
 
 Return a JSON array of transactions in the format:
 
@@ -38,7 +41,8 @@ Return a JSON array of transactions in the format:
     "transaction_date": "2025-06-07",
     "description": "Zomato order",
     "category": "Food",
-    "amount": 500
+    "amount": 500,
+    "transaction_type": "create"
   }},
   ...
 ]
