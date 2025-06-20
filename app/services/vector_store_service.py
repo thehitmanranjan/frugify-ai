@@ -1,12 +1,11 @@
-import chromadb
-from chromadb.utils import embedding_functions
-# from langchain_openai import OpenAIEmbeddings # Not used directly, using chromadb's helper
+from upstash_vector import Index
 import os
 from dotenv import load_dotenv
 from app.models.transaction import Transaction
 from app.models.category import Category
 from sqlalchemy.orm import Session
 import logging
+from openai import OpenAI
 
 # Configure basic logging
 logging.basicConfig(level=logging.INFO)
@@ -14,15 +13,15 @@ logger = logging.getLogger(__name__)
 
 # Load environment variables from .env file
 load_dotenv()
+UPSTASH_VECTOR_REST_URL = os.getenv("UPSTASH_VECTOR_REST_URL")
+UPSTASH_VECTOR_REST_TOKEN = os.getenv("UPSTASH_VECTOR_REST_TOKEN")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-if not OPENAI_API_KEY:
-    # In a production system, you might handle this more gracefully or ensure it's always set
-    raise ValueError("OPENAI_API_KEY not found in environment variables.")
 
-# Define the directory for ChromaDB persistence
-CHROMA_DATA_PATH = "chroma_data/"
-# Ensure the directory exists
-os.makedirs(CHROMA_DATA_PATH, exist_ok=True)
+if not UPSTASH_VECTOR_REST_URL or not UPSTASH_VECTOR_REST_TOKEN:
+    raise ValueError("UPSTASH_VECTOR_REST_URL and UPSTASH_VECTOR_REST_TOKEN must be set in environment variables.")
+
+if not OPENAI_API_KEY:
+    raise ValueError("OPENAI_API_KEY not found in environment variables.")
 
 
 def transaction_to_string(transaction: Transaction, db: Session) -> str:
@@ -42,85 +41,132 @@ def transaction_to_string(transaction: Transaction, db: Session) -> str:
 
 class VectorStoreService:
     def __init__(self, db_session: Session):
-        self.client = chromadb.PersistentClient(path=CHROMA_DATA_PATH)
         try:
-            self.openai_ef = embedding_functions.OpenAIEmbeddingFunction(
-                api_key=OPENAI_API_KEY,
-                model_name="text-embedding-ada-002"
-            )
+            self.index = Index(url=UPSTASH_VECTOR_REST_URL, token=UPSTASH_VECTOR_REST_TOKEN)
+            self.openai_client = OpenAI(api_key=OPENAI_API_KEY)
         except Exception as e:
-            logger.error(f"Failed to initialize OpenAIEmbeddingFunction: {e}")
-            # Depending on the application's requirements, you might re-raise the error
-            # or handle it in a way that allows the app to continue without vector store functionality.
+            logger.error(f"Failed to initialize Upstash Vector Index or OpenAI client: {e}")
             raise
         self.db = db_session
 
-    def get_or_create_collection(self, user_id: str):
-        collection_name = f"user_{user_id}_transactions"
+    def _get_embedding(self, text: str) -> list[float]:
+        """Generate embedding using OpenAI API"""
         try:
-            # Check if an embedding function is associated with the client/collection object if necessary
-            # For chromadb.utils.embedding_functions, it's passed at collection creation/get
-            return self.client.get_or_create_collection(name=collection_name, embedding_function=self.openai_ef)
+            response = self.openai_client.embeddings.create(
+                model="text-embedding-ada-002",
+                input=text
+            )
+            return response.data[0].embedding
         except Exception as e:
-            logger.error(f"Failed to get or create collection for user {user_id}: {e}")
-            # Handle this error appropriately, e.g., by raising it or returning None
+            logger.error(f"Error generating embedding: {e}")
             raise
 
+    def _get_vector_id(self, transaction_id: int, user_id: str) -> str:
+        """Generate a unique vector ID for the transaction"""
+        return f"user_{user_id}_tx_{transaction_id}"
+
     def add_transaction_to_store(self, transaction: Transaction, user_id: str):
-        if not self.openai_ef: # Check if embedding function was initialized
-            logger.error("OpenAIEmbeddingFunction not available. Cannot add transaction to store.")
-            return
-
         try:
-            collection = self.get_or_create_collection(user_id) # This will use self.openai_ef
             doc_string = transaction_to_string(transaction, self.db)
-
-            collection.add(
-                documents=[doc_string],
-                ids=[str(transaction.id)]
+            embedding = self._get_embedding(doc_string)
+            vector_id = self._get_vector_id(transaction.id, user_id)
+            
+            self.index.upsert(
+                vectors=[
+                    {
+                        "id": vector_id,
+                        "vector": embedding,
+                        "metadata": {
+                            "user_id": user_id,
+                            "transaction_id": str(transaction.id),
+                            "content": doc_string
+                        }
+                    }
+                ]
             )
-            logger.info(f"Added to Chroma: User {user_id}, TX_ID {transaction.id}: {doc_string}")
+            logger.info(f"Added to Upstash Vector: User {user_id}, TX_ID {transaction.id}: {doc_string}")
         except Exception as e:
-            logger.error(f"Error adding transaction {transaction.id} for user {user_id} to Chroma: {e}")
-            # Decide on error handling: re-raise, log and continue, etc.
+            logger.error(f"Error adding transaction {transaction.id} for user {user_id} to Upstash Vector: {e}")
 
     def query_store(self, query: str, user_id: str, n_results: int = 5) -> list[str]:
-        if not self.openai_ef: # Check if embedding function was initialized
-            logger.error("OpenAIEmbeddingFunction not available. Cannot query store.")
-            return []
-
         try:
-            collection = self.get_or_create_collection(user_id) # This will use self.openai_ef
-            results = collection.query(
-                query_texts=[query],
-                n_results=n_results
+            query_embedding = self._get_embedding(query)
+            
+            results = self.index.query(
+                vector=query_embedding,
+                top_k=n_results,
+                include_metadata=True,
+                filter=f"user_id = '{user_id}'"
             )
-            # Ensure 'documents' key exists and it's not empty
-            return results['documents'][0] if results.get('documents') and results['documents'] else []
+            
+            # Extract content from metadata
+            documents = []
+            for result in results:
+                if result.metadata and 'content' in result.metadata:
+                    documents.append(result.metadata['content'])
+            
+            return documents
         except Exception as e:
-            logger.error(f"Error querying Chroma for user {user_id} with query '{query}': {e}")
+            logger.error(f"Error querying Upstash Vector for user {user_id} with query '{query}': {e}")
             return []
 
     def update_transaction_in_store(self, transaction: Transaction, user_id: str):
         """
-        Updates an existing transaction in the vector store by deleting the old entry and adding the updated one.
+        Updates an existing transaction in the vector store by upserting with the same ID.
         """
-        if not self.openai_ef:
-            logger.error("OpenAIEmbeddingFunction not available. Cannot update transaction in store.")
-            return
         try:
-            collection = self.get_or_create_collection(user_id)
-            # Delete the old entry
-            collection.delete(ids=[str(transaction.id)])
-            # Add the updated entry
             doc_string = transaction_to_string(transaction, self.db)
-            collection.add(
-                documents=[doc_string],
-                ids=[str(transaction.id)]
+            embedding = self._get_embedding(doc_string)
+            vector_id = self._get_vector_id(transaction.id, user_id)
+            
+            self.index.upsert(
+                vectors=[
+                    {
+                        "id": vector_id,
+                        "vector": embedding,
+                        "metadata": {
+                            "user_id": user_id,
+                            "transaction_id": str(transaction.id),
+                            "content": doc_string
+                        }
+                    }
+                ]
             )
-            logger.info(f"Updated in Chroma: User {user_id}, TX_ID {transaction.id}: {doc_string}")
+            logger.info(f"Updated in Upstash Vector: User {user_id}, TX_ID {transaction.id}: {doc_string}")
         except Exception as e:
-            logger.error(f"Error updating transaction {transaction.id} for user {user_id} in Chroma: {e}")
+            logger.error(f"Error updating transaction {transaction.id} for user {user_id} in Upstash Vector: {e}")
+
+    def delete_transaction_from_store(self, transaction_id: str, user_id: str):
+        """
+        Deletes a transaction from the vector store for the given user and transaction ID.
+        """
+        try:
+            vector_id = self._get_vector_id(int(transaction_id), user_id)
+            self.index.delete([vector_id])
+            logger.info(f"Deleted from Upstash Vector: User {user_id}, TX_ID {transaction_id}")
+        except Exception as e:
+            logger.error(f"Error deleting transaction {transaction_id} for user {user_id} from Upstash Vector: {e}")
+
+    def get_most_similar_transaction_id(self, query: str, user_id: str) -> str:
+        """
+        Get the transaction ID of the most similar transaction for edit/delete operations
+        """
+        try:
+            query_embedding = self._get_embedding(query)
+            
+            results = self.index.query(
+                vector=query_embedding,
+                top_k=1,
+                include_metadata=True,
+                filter=f"user_id = '{user_id}'"
+            )
+            
+            if results and results[0].metadata and 'transaction_id' in results[0].metadata:
+                return results[0].metadata['transaction_id']
+            return None
+        except Exception as e:
+            logger.error(f"Error getting most similar transaction ID for user {user_id} with query '{query}': {e}")
+            return None
 
 if __name__ == '__main__':
     logger.info("VectorStoreService and transaction_to_string defined.")

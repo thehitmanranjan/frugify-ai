@@ -108,7 +108,7 @@ class AIExtractionService:
                         self.db.delete(transaction_obj)
                         self.db.commit()
                         # Remove from vector DB
-                        collection.delete(ids=[matched_id])
+                        self.vector_store_service.delete_transaction_from_store(matched_id, str(user_id))
                         logger.info(f"Transaction {matched_id} deleted for user {user_id} from both SQL and vector DB.")
                     continue  # Skip to next t_data
                 else:
