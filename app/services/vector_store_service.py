@@ -32,7 +32,10 @@ def transaction_to_string(transaction: Transaction, db: Session) -> str:
     category = db.query(Category).filter(Category.id == transaction.category_id).first()
     category_name = category.name if category else "Unknown Category"
 
-    transaction_date_str = transaction.date.strftime('%Y-%m-%d')
+    if isinstance(transaction.date, str):
+        transaction_date_str = transaction.date
+    else:
+        transaction_date_str = transaction.date.strftime('%Y-%m-%d')
 
     via_info = transaction.description if transaction.description else "transaction"
 
