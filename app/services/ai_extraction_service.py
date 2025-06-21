@@ -53,16 +53,15 @@ class AIExtractionService:
             return []
 
         for t_data in extracted_data:
+            transaction_type = t_data.get('transaction_type', 'create')
             category_name = t_data.get('category')
             if not category_name:
                 logger.warning(f"Skipping transaction due to missing category name in extracted data for user {user_id}: {t_data}")
                 continue
 
             cat_id = self.get_category_id_by_name(user_id, category_name, is_default_fallback=False)
-
             if not cat_id:
                 cat_id = self.get_category_id_by_name(user_id, category_name, is_default_fallback=True)
-
             if not cat_id:
                 logger.warning(f"Skipping transaction for user {user_id}. Category '{category_name}' not found. Data: {t_data}")
                 continue
@@ -70,36 +69,66 @@ class AIExtractionService:
             try:
                 amount = float(t_data['amount'])
                 transaction_date_str = t_data.get('transaction_date')
-
-                # Convert date string to datetime object. Assuming YYYY-MM-DD format from extract_transactions
-                # If extract_transactions guarantees today's date if not found, this should be safe.
-                # Otherwise, more robust parsing or default might be needed.
                 if transaction_date_str:
                     transaction_date = datetime.datetime.strptime(transaction_date_str, '%Y-%m-%d').date()
                 else:
-                    # Fallback to today if date is not provided, though extract_transactions should handle this
                     transaction_date = datetime.date.today()
 
-
-                new_transaction = Transaction(
-                    amount=amount,
-                    description=t_data.get('description'),
-                    date=transaction_date,
-                    category_id=cat_id,
-                    user_id=user_id
-                )
-                self.db.add(new_transaction)
-                self.db.commit()
-                self.db.refresh(new_transaction)
-
-                logger.info(f"Transaction {new_transaction.id} created in DB for user {user_id}.")
-
-                try:
-                    self.vector_store_service.add_transaction_to_store(new_transaction, str(user_id))
-                except Exception as e_vs:
-                    logger.error(f"CRITICAL: Failed to add transaction {new_transaction.id} to vector store for user {user_id} after DB commit: {e_vs}. Data might be inconsistent.")
-
-                created_transactions_list.append(new_transaction)
+                if transaction_type in ["edit", "delete"]:
+                    # 1. Query vector DB for the most relevant transaction and get its ID
+                    query_string = t_data.get('description', '')
+                    matched_docs = self.vector_store_service.query_store(query_string, str(user_id), n_results=1)
+                    if not matched_docs:
+                        logger.warning(f"No matching transaction found in vector DB for user {user_id} to {transaction_type}. Data: {t_data}")
+                        continue
+                    # Get the transaction ID from the vector DB (ids are stored as string)
+                    collection = self.vector_store_service.get_or_create_collection(str(user_id))
+                    results = collection.query(query_texts=[query_string], n_results=1)
+                    matched_ids = results.get('ids', [[]])[0]
+                    if not matched_ids:
+                        logger.warning(f"No matching transaction ID found in vector DB for user {user_id} to {transaction_type}. Data: {t_data}")
+                        continue
+                    matched_id = matched_ids[0]
+                    # 2. Edit or delete in SQL DB
+                    transaction_obj = self.db.query(Transaction).filter(Transaction.id == int(matched_id)).first()
+                    if not transaction_obj:
+                        logger.warning(f"Transaction ID {matched_id} not found in SQL DB for user {user_id} to {transaction_type}.")
+                        continue
+                    if transaction_type == "edit":
+                        transaction_obj.amount = amount
+                        transaction_obj.description = t_data.get('description')
+                        transaction_obj.date = transaction_date
+                        transaction_obj.category_id = cat_id
+                        self.db.commit()
+                        self.db.refresh(transaction_obj)
+                        # Update vector DB
+                        self.vector_store_service.update_transaction_in_store(transaction_obj, str(user_id))
+                        created_transactions_list.append(transaction_obj)
+                    elif transaction_type == "delete":
+                        self.db.delete(transaction_obj)
+                        self.db.commit()
+                        # Remove from vector DB
+                        self.vector_store_service.delete_transaction_from_store(matched_id, str(user_id))
+                        logger.info(f"Transaction {matched_id} deleted for user {user_id} from both SQL and vector DB.")
+                    continue  # Skip to next t_data
+                else:
+                    # CREATE: Insert into SQL DB, then add to vector DB (current behavior)
+                    new_transaction = Transaction(
+                        amount=amount,
+                        description=t_data.get('description'),
+                        date=transaction_date,
+                        category_id=cat_id,
+                        user_id=user_id
+                    )
+                    self.db.add(new_transaction)
+                    self.db.commit()
+                    self.db.refresh(new_transaction)
+                    logger.info(f"Transaction {new_transaction.id} created in DB for user {user_id}.")
+                    try:
+                        self.vector_store_service.add_transaction_to_store(new_transaction, str(user_id))
+                    except Exception as e_vs:
+                        logger.error(f"CRITICAL: Failed to add transaction {new_transaction.id} to vector store for user {user_id} after DB commit: {e_vs}. Data might be inconsistent.")
+                    created_transactions_list.append(new_transaction)
             except ValueError as ve:
                 logger.error(f"ValueError processing transaction data for user {user_id}. Data: {t_data}. Error: {ve}")
                 self.db.rollback()
