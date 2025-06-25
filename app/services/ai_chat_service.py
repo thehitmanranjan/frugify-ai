@@ -98,6 +98,9 @@ async def ask_financial_query_logic(user_id_str: str, user_query: str, db: Sessi
 You are a helpful financial assistant for the Frugify app.
 Your goal is to answer the user's questions about their finances based on their past transactions and our chat history.
 Today's date is {today_date_str}.
+
+The user's query may have minor transcription or spelling mistakes due to automated voice-to-text conversion. Use contextual reasoning to correct such errors where possible before answering.
+
 Be concise and directly answer the question. If you don't know the answer or cannot find relevant information from the provided context or history, clearly state that.
 Do not make up information.
 

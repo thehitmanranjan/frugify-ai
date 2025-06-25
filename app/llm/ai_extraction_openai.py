@@ -24,6 +24,8 @@ You are an expert financial assistant.
 
 Today's date is {today}.
 
+The following input may contain minor transcription or spelling errors due to voice-to-text conversion (e.g., from Deepgram). Use contextual reasoning to correct such issues before extracting data.
+
 Given the input text below, extract all transactions mentioned.  
 For each transaction, extract:
 - transaction_date (in YYYY-MM-DD format, if no date mentioned, use today's date),
