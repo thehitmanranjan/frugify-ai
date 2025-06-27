@@ -31,7 +31,7 @@ class AIExtractionService:
                 return cat.id
         return None # Explicitly return None if not found
 
-    def create_transactions_from_text(self, text: str, user_id: int) -> List[Transaction]:
+    def create_transactions_from_text(self, text: str, user_id: int, source: str = None) -> List[Transaction]:
         user_specific_categories = self.get_user_categories(user_id)
         category_names = [c.name for c in user_specific_categories]
 
@@ -45,7 +45,7 @@ class AIExtractionService:
             logger.warning(f"No categories available (user-specific or default) for extraction for user {user_id}. Cannot proceed.")
             return []
 
-        extracted_data = extract_transactions(text, category_names)
+        extracted_data = extract_transactions(text, category_names, source=source)
         created_transactions_list = []
 
         if not extracted_data:

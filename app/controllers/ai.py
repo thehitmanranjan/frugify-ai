@@ -54,6 +54,7 @@ async def ask_financial_query(
 
 class CreateTransactionRequest(BaseModel):
     text: str
+    source: str = None  # Optional field to indicate the source type
 
 @router.post("/createTransaction", response_model=List[TransactionOut], summary="Extract and create transactions from text", response_description="List of created transactions")
 def create_transaction_ai(
@@ -74,7 +75,7 @@ def create_transaction_ai(
         raise HTTPException(status_code=400, detail="Invalid user ID format in token.")
     service = AIExtractionService(db)
     try:
-        transactions = service.create_transactions_from_text(text, user_id)
+        transactions = service.create_transactions_from_text(text, user_id, source=request.source)
     except Exception as e:
         logger.error(f"Error during transaction extraction for user {user_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="An error occurred during transaction processing.")

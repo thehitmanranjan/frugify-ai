@@ -15,11 +15,44 @@ if not OPENAI_API_KEY:
 client = openai.OpenAI(api_key=OPENAI_API_KEY)
 
 
-def extract_transactions(text, categories):
+def extract_transactions(text, categories, source=None):
     # Set timezone to Indian Standard Time (IST)
     ist = pytz.timezone('Asia/Kolkata')
     today = datetime.datetime.now(ist).strftime('%Y-%m-%d')
-    prompt = f"""
+    
+    if source == "message":
+        prompt = f"""
+You are an expert financial assistant.
+
+Today's date is {today}.
+
+The following input is a **short transactional message** captured from a notification. These messages often lack context and full sentence structure. You must:
+- Carefully analyze and interpret the information
+- Infer the most probable **transaction category** from the following list: [{', '.join(categories)}]
+- Do NOT create new categories or use 'Others'. Pick the closest relevant category only.
+- Derive a **human-readable description** for the transaction (e.g., "Jio Recharge" or "Swiggy Food Order").
+- Extract the **amount** and the **transaction date** (in YYYY-MM-DD format). If the date is missing or unclear, use today's date.
+- Always assume the transaction_type is "create" unless there's a clear indication of edit or cancellation.
+
+Use contextual and domain knowledge to handle abbreviations or vague terms (e.g., `paytm-jiomobility@ptybl` likely indicates a Jio mobile recharge via UPI on Paytm).
+
+Return a JSON array of transactions in the format:
+
+[
+  {{
+    "transaction_date": "2025-06-25",
+    "description": "Jio Recharge",
+    "category": "Communication",
+    "amount": 448,
+    "transaction_type": "create"
+  }}
+]
+
+Input Notification:
+{text}
+"""
+    else:
+        prompt = f"""
 You are an expert financial assistant.
 
 Today's date is {today}.
@@ -51,7 +84,7 @@ Return a JSON array of transactions in the format:
 
 Input Text:
 """
-    prompt += text + '\n"""'
+        prompt += text + '\n"""'
 
     response = client.chat.completions.create(
         model="gpt-4.1-nano",
