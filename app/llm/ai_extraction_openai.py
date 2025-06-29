@@ -30,13 +30,24 @@ The following input is a **short transactional message** captured from a notific
 - Carefully analyze and interpret the information
 - Infer the most probable **transaction category** from the following list: [{', '.join(categories)}]
 - Do NOT create new categories or use 'Others'. Pick the closest relevant category only.
-- Derive a **human-readable description** for the transaction (e.g., "Jio Recharge" or "Swiggy Food Order").
-- Extract the **amount** and the **transaction date** (in YYYY-MM-DD format). If the date is missing or unclear, use today's date.
-- Always assume the transaction_type is "create" unless there's a clear indication of edit or cancellation.
+- Derive a concise, **human-readable description** for the transaction (e.g., "Jio Recharge", "Swiggy Food Order", "ATM Withdrawal").
+- Extract the **amount** and the **transaction_date** (in YYYY-MM-DD format). If the date is missing or unclear, use today's date.
+- Always assume the transaction_type is "create" unless there's a clear indication of an edit or cancellation.
+- For any **credited** amount (e.g., salary, cashback, refund), infer an **income-related** category.
+- If the message **does not clearly mention a credited or debited amount**, or it's not reasonably inferable as a financial transaction, **ignore it**.
 
-Use contextual and domain knowledge to handle abbreviations or vague terms (e.g., `paytm-jiomobility@ptybl` likely indicates a Jio mobile recharge via UPI on Paytm).
+IMPORTANT:
+- The `category` must be exactly one of [{', '.join(categories)}] without any added labels like "(income)" or "(expense)" and no trailing spaces.
+- Do not include messages that do not represent actual transactions (e.g., balance alerts, promo offers, authentication notifications).
+- Apply reasoning to determine whether the message is about a transaction. If **not**, respond like this:
 
-Return a JSON array of transactions in the format:
+[
+  {{
+    "is_transaction_message": false
+  }}
+]
+
+Otherwise, return the transaction data in the following JSON format:
 
 [
   {{
@@ -65,9 +76,13 @@ For each transaction, extract:
 - description (merchant or notes),
 - category (choose one from: {', '.join(categories)}),
 - amount (in numbers, Indian Rupees),
-- transaction_type (infer one of: \"create\", \"edit\", \"delete\". Use \"create\" for new transactions, \"edit\" if the text indicates a modification, \"delete\" if the text indicates a removal/cancellation).
+- transaction_type (infer one of: "create", "edit", "delete". Use "create" for new transactions, "edit" if the text indicates a modification, "delete" if the text indicates a removal/cancellation).
 
-IMPORTANT: The category field must be one of [{', '.join(categories)}]. Do NOT use 'Others'. Do NOT invent new categories. If none match exactly, pick the closest match from the list.
+IMPORTANT:
+- The category field must be **exactly** one of [{', '.join(categories)}] with no additional labels like '(income)' or '(expense)', and no trailing spaces.
+- Do NOT use 'Others'.
+- Do NOT invent new categories.
+- If none match exactly, pick the closest appropriate one from the list.
 
 Return a JSON array of transactions in the format:
 

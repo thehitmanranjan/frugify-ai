@@ -31,13 +31,13 @@ class AIExtractionService:
                 return cat.id
         return None # Explicitly return None if not found
 
-    def create_transactions_from_text(self, text: str, user_id: int, source: str = None) -> List[Transaction]:
+    def create_transactions_from_text(self, text: str, user_id: int, source: str = None):
         user_specific_categories = self.get_user_categories(user_id)
-        category_names = [c.name for c in user_specific_categories]
+        category_names = [f"{c.name} ({c.type})" for c in user_specific_categories]
 
         if not category_names:
             default_categories = self.db.query(Category).filter(Category.is_default == True).all()
-            category_names.extend([c.name for c in default_categories])
+            category_names.extend([f"{c.name} ({c.type})" for c in default_categories])
             if category_names:
                  logger.info(f"User {user_id} has no specific categories, using default categories for extraction: {category_names}")
 
@@ -46,13 +46,16 @@ class AIExtractionService:
             return []
 
         extracted_data = extract_transactions(text, category_names, source=source)
-        created_transactions_list = []
+        results = []
 
         if not extracted_data:
             logger.info(f"No transactions extracted from text for user {user_id}.")
             return []
 
         for t_data in extracted_data:
+            if isinstance(t_data, dict) and t_data.get("is_transaction_message") is False:
+                results.append({"message": "Not a transaction message", "text": text})
+                continue
             transaction_type = t_data.get('transaction_type', 'create')
             category_name = t_data.get('category')
             if not category_name:
@@ -83,8 +86,8 @@ class AIExtractionService:
                         continue
                     # Get the transaction ID from the vector DB (ids are stored as string)
                     collection = self.vector_store_service.get_or_create_collection(str(user_id))
-                    results = collection.query(query_texts=[query_string], n_results=1)
-                    matched_ids = results.get('ids', [[]])[0]
+                    results_vec = collection.query(query_texts=[query_string], n_results=1)
+                    matched_ids = results_vec.get('ids', [[]])[0]
                     if not matched_ids:
                         logger.warning(f"No matching transaction ID found in vector DB for user {user_id} to {transaction_type}. Data: {t_data}")
                         continue
@@ -103,7 +106,7 @@ class AIExtractionService:
                         self.db.refresh(transaction_obj)
                         # Update vector DB
                         self.vector_store_service.update_transaction_in_store(transaction_obj, str(user_id))
-                        created_transactions_list.append(transaction_obj)
+                        results.append(transaction_obj)
                     elif transaction_type == "delete":
                         self.db.delete(transaction_obj)
                         self.db.commit()
@@ -128,7 +131,7 @@ class AIExtractionService:
                         self.vector_store_service.add_transaction_to_store(new_transaction, str(user_id))
                     except Exception as e_vs:
                         logger.error(f"CRITICAL: Failed to add transaction {new_transaction.id} to vector store for user {user_id} after DB commit: {e_vs}. Data might be inconsistent.")
-                    created_transactions_list.append(new_transaction)
+                    results.append(new_transaction)
             except ValueError as ve:
                 logger.error(f"ValueError processing transaction data for user {user_id}. Data: {t_data}. Error: {ve}")
                 self.db.rollback()
@@ -136,4 +139,4 @@ class AIExtractionService:
                 logger.error(f"Error creating transaction in DB for user {user_id}. Data: {t_data}. Error: {e_db}")
                 self.db.rollback()
 
-        return created_transactions_list
+        return results
