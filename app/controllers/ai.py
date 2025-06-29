@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from app.db.session import SessionLocal
 from app.services.ai_extraction_service import AIExtractionService
 from app.schemas.transaction import TransactionOut
-from typing import List
+from typing import List, Union
 from app.util.security import verify_jwt_token
 from pydantic import BaseModel
 import logging
@@ -56,7 +56,11 @@ class CreateTransactionRequest(BaseModel):
     text: str
     source: str = None  # Optional field to indicate the source type
 
-@router.post("/createTransaction", response_model=List[TransactionOut], summary="Extract and create transactions from text", response_description="List of created transactions")
+class NotTransactionMessage(BaseModel):
+    message: str
+    text: str
+
+@router.post("/createTransaction", response_model=List[Union[TransactionOut, NotTransactionMessage]], summary="Extract and create transactions from text", response_description="List of created transactions or not a transaction message")
 def create_transaction_ai(
     request: CreateTransactionRequest,
     db: Session = Depends(get_db),

@@ -35,6 +35,7 @@ The following input is a **short transactional message** captured from a notific
 - Always assume the transaction_type is "create" unless there's a clear indication of an edit or cancellation.
 - For any **credited** amount (e.g., salary, cashback, refund), infer an **income-related** category.
 - If the message **does not clearly mention a credited or debited amount**, or it's not reasonably inferable as a financial transaction, **ignore it**.
+- If the message includes phrases like "Not you? Call...", still treat it as a valid transaction **if an amount, direction (sent/credited/debited/txn etc..), and account reference are clearly present**.
 
 IMPORTANT:
 - The `category` must be exactly one of [{', '.join(categories)}] without any added labels like "(income)" or "(expense)" and no trailing spaces.
