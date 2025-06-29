@@ -103,7 +103,7 @@ Input Text:
         prompt += text + '\n"""'
 
     response = client.chat.completions.create(
-        model="gpt-4.1-nano",
+        model="gpt-4.1-mini",
         messages=[{"role": "user", "content": prompt}],
         temperature=0
     )
