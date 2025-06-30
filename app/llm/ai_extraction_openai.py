@@ -36,10 +36,11 @@ The following input is a **short transactional message** captured from a notific
 - For any **credited** amount (e.g., salary, cashback, refund), infer an **income-related** category.
 - If the message **does not clearly mention a credited or debited amount**, or it's not reasonably inferable as a financial transaction, **ignore it**.
 - If the message includes phrases like "Not you? Call...", still treat it as a valid transaction **if an amount, direction (sent/credited/debited/txn etc..), and account reference are clearly present**.
+- Do NOT include messages that mention OTPs, authentication codes, or similar security codes. Ignore any message that appears to be about OTPs or authentication.
 
 IMPORTANT:
 - The `category` must be exactly one of [{', '.join(categories)}] without any added labels like "(income)" or "(expense)" and no trailing spaces.
-- Do not include messages that do not represent actual transactions (e.g., balance alerts, promo offers, authentication notifications).
+- Do not include messages that do not represent actual transactions (e.g., balance alerts, promo offers, authentication notifications, OTPs).
 - Apply reasoning to determine whether the message is about a transaction. If **not**, respond like this:
 
 [
