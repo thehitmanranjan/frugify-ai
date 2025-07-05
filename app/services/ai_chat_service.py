@@ -37,38 +37,6 @@ async def ask_financial_query_logic(user_id_str: str, user_query: str, db: Sessi
     this_year_context = ""
     all_timeframe_transactions = []
     # Detect time-based queries
-    if re.search(r"(spend|spent|expenditure|expenses?).*(this|current) month", user_query, re.IGNORECASE):
-        try:
-            month = today.month
-            year = today.year
-            transactions = db.query(Transaction).filter(
-                Transaction.user_id == int(user_id_str),
-                extract('month', Transaction.date) == month,
-                extract('year', Transaction.date) == year
-            ).order_by(Transaction.date.desc()).limit(100).all()
-            all_timeframe_transactions = transactions
-            total = sum(float(t.amount) for t in transactions)
-            this_month_total = total
-            this_month_context = f"The user has spent a total of ₹{this_month_total:.2f} in {today.strftime('%B %Y')}."
-            logger.info(f"Computed this month's total: ₹{this_month_total:.2f} for user {user_id_str}")
-        except Exception as e:
-            logger.error(f"Error calculating this month's spending for user {user_id_str}: {e}", exc_info=True)
-            this_month_context = "There was an error calculating this month's total spending."
-    elif re.search(r"(spend|spent|expenditure|expenses?).*(this|current) year", user_query, re.IGNORECASE):
-        try:
-            year = today.year
-            transactions = db.query(Transaction).filter(
-                Transaction.user_id == int(user_id_str),
-                extract('year', Transaction.date) == year
-            ).order_by(Transaction.date.desc()).limit(100).all()
-            all_timeframe_transactions = transactions
-            total = sum(float(t.amount) for t in transactions)
-            this_year_total = total
-            this_year_context = f"The user has spent a total of ₹{this_year_total:.2f} in {today.year}."
-            logger.info(f"Computed this year's total: ₹{this_year_total:.2f} for user {user_id_str}")
-        except Exception as e:
-            logger.error(f"Error calculating this year's spending for user {user_id_str}: {e}", exc_info=True)
-            this_year_context = "There was an error calculating this year's total spending."
 
     # Vector store for other queries
     vector_store = VectorStoreService(db_session=db)
