@@ -31,12 +31,6 @@ else:
 
 async def ask_financial_query_logic(user_id_str: str, user_query: str, db: Session, chat_history_messages: list):
     today = datetime.date.today()
-    this_month_total = None
-    this_month_context = ""
-    this_year_total = None
-    this_year_context = ""
-    all_timeframe_transactions = []
-    # Detect time-based queries
 
     # Vector store for other queries
     vector_store = VectorStoreService(db_session=db)
@@ -48,18 +42,6 @@ async def ask_financial_query_logic(user_id_str: str, user_query: str, db: Sessi
         retrieved_docs = []
 
     retrieved_context = "\n".join(retrieved_docs) if retrieved_docs else "No specific transactions found related to your current query."
-    # Add time frame context
-    context_parts = []
-    if this_month_context:
-        context_parts.append(this_month_context)
-    if this_year_context:
-        context_parts.append(this_year_context)
-    if context_parts:
-        retrieved_context = "\n".join(context_parts) + "\n" + retrieved_context
-    # Add all transactions in time frame
-    if all_timeframe_transactions:
-        tx_strings = [transaction_to_string(t, db) for t in all_timeframe_transactions]
-        retrieved_context = "\n".join(tx_strings) + "\n" + retrieved_context
     # Prompt
     today_date_str = today.isoformat()
     system_prompt_content = f"""
@@ -83,8 +65,5 @@ Context from potentially relevant transactions (if any):
     ai_response_obj = await chat_model.ainvoke(messages_for_llm)
     ai_answer = ai_response_obj.content if hasattr(ai_response_obj, 'content') else str(ai_response_obj)
     response = {"answer": ai_answer}
-    if this_month_total is not None:
-        response["this_month_total"] = this_month_total
-    if this_year_total is not None:
-        response["this_year_total"] = this_year_total
+   
     return response
