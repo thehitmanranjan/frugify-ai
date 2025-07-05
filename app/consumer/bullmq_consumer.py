@@ -77,7 +77,7 @@ async def consume_jobs():
                     await redis_conn.delete(job_key)
                     logger.info(f"Job {job_id} processed and removed from queue.")
 
-            await asyncio.sleep(1)
+            await asyncio.sleep(5)
         except Exception as e:
             logger.error(f"Error in job consumption loop: {e}")
             await asyncio.sleep(5)
