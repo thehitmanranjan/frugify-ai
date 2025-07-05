@@ -23,7 +23,7 @@ if not OPENAI_API_KEY:
     chat_model = None
 else:
     try:
-        chat_model = ChatOpenAI(api_key=OPENAI_API_KEY, model_name="gpt-4.1-nano")
+        chat_model = ChatOpenAI(api_key=OPENAI_API_KEY, model_name="gpt-4.1-mini")
         logger.info("ChatOpenAI model initialized successfully.")
     except Exception as e:
         logger.error(f"Failed to initialize ChatOpenAI: {e}", exc_info=True)
