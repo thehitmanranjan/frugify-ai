@@ -13,7 +13,7 @@ echo "📦 Installing dependencies..."
 pip install -r requirements.txt
 
 echo "🔁 Restarting PM2 process..."
-pm2 restart frugify-ai
-pm2 restart redis-consumer
+pm2 restart frugify-ai --update-env
+pm2 restart redis-consumer --update-env
 
 echo "✅ Deployment complete."
