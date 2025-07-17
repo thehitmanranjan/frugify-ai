@@ -13,3 +13,4 @@ tiktoken
 langchain-openai
 redis>=5.0.0
 upstash-vector
+upstash-search
