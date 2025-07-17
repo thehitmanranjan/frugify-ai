@@ -13,12 +13,25 @@ echo "📦 Installing dependencies..."
 pip install -r requirements.txt
 
 echo "🔁 Restarting PM2 process..."
-# Delete and recreate processes with environment variables
-pm2 delete frugify-ai 2>/dev/null || true
-pm2 delete redis-consumer 2>/dev/null || true
+# Function to restart PM2 process with env loading
+restart_with_env() {
+    local process_name=$1
+    local script_path=$2
+    
+    # Check if process exists
+    if pm2 list | grep -q "$process_name"; then
+        echo "Restarting existing process: $process_name"
+        pm2 delete "$process_name"
+        pm2 start "bash -c 'source .env && venv/bin/python -m $script_path'" --name "$process_name"
+    else
+        echo "Creating new process: $process_name"
+        pm2 start "bash -c 'source .env && venv/bin/python -m $script_path'" --name "$process_name"
+    fi
+}
 
-pm2 start "bash -c 'source .env && venv/bin/python -m app.main'" --name frugify-ai
-pm2 start "bash -c 'source .env && venv/bin/python -m app.consumer.bullmq_consumer'" --name redis-consumer
+# Restart both processes
+restart_with_env "frugify-ai" "app.main"
+restart_with_env "redis-consumer" "app.consumer.bullmq_consumer"
 pm2 save
 
 echo "✅ Deployment complete."
