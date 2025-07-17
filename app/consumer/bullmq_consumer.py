@@ -3,12 +3,14 @@ import json
 import logging
 import os
 import redis.asyncio as redis
+from dotenv import load_dotenv
+
+# Load environment variables first
+load_dotenv()
+
 from app.db.session import SessionLocal
 from app.models.transaction import Transaction
 from app.services.vector_store_service import VectorStoreService
-from dotenv import load_dotenv
-
-load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
