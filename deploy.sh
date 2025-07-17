@@ -13,9 +13,12 @@ echo "📦 Installing dependencies..."
 pip install -r requirements.txt
 
 echo "🔁 Restarting PM2 process..."
-# Load environment variables and restart
-source .env
-pm2 restart frugify-ai --update-env
-pm2 restart redis-consumer --update-env
+# Delete and recreate processes with environment variables
+pm2 delete frugify-ai 2>/dev/null || true
+pm2 delete redis-consumer 2>/dev/null || true
+
+pm2 start "bash -c 'source .env && venv/bin/python -m app.main'" --name frugify-ai
+pm2 start "bash -c 'source .env && venv/bin/python -m app.consumer.bullmq_consumer'" --name redis-consumer
+pm2 save
 
 echo "✅ Deployment complete."
