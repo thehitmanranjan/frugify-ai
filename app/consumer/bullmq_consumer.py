@@ -72,10 +72,18 @@ async def consume_jobs():
                     logger.info(f"Processing job {job_id}")
                     await handle_job(job_data)
                     
-                    # Remove the job from queue
+                    # Remove the job from both queues and delete the job data
+                    await redis_conn.zrem(f"{QUEUE_PREFIX}:prioritized", job_id)
                     await redis_conn.zrem(f"{QUEUE_PREFIX}:wait", job_id)
                     await redis_conn.delete(job_key)
                     logger.info(f"Job {job_id} processed and removed from queue.")
+                else:
+                    logger.warning(f"Job {job_id} has no 'data' field, removing from queue")
+                    # Remove malformed job from both queues
+                    await redis_conn.zrem(f"{QUEUE_PREFIX}:prioritized", job_id)
+                    await redis_conn.zrem(f"{QUEUE_PREFIX}:wait", job_id)
+                    await redis_conn.delete(job_key)
+                    logger.info(f"Malformed job {job_id} removed from queue.")
 
             await asyncio.sleep(5)
         except Exception as e:
