@@ -14,3 +14,7 @@ langchain-openai
 redis>=5.0.0
 upstash-vector
 upstash-search
+jinja2
+aiosmtplib
+email-validator
+python-multipart

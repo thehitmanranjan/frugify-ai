@@ -5,7 +5,7 @@ load_dotenv()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.controllers import ai
+from app.controllers import ai, home
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi import Security
 from fastapi.openapi.utils import get_openapi
@@ -26,6 +26,7 @@ app.add_middleware(
     allow_headers=["*"],  # Allow all headers
 )
 
+app.include_router(home.router, tags=["Home"])
 app.include_router(ai.router, prefix="/ai", tags=["AI"])
 
 # Add security scheme for Swagger UI
@@ -45,9 +46,12 @@ def custom_openapi():
             "bearerFormat": "JWT"
         }
     }
-    for path in openapi_schema["paths"].values():
-        for method in path.values():
-            method.setdefault("security", []).append({"BearerAuth": []})
+    # Only apply security to AI routes, not home routes
+    for path_name, path_item in openapi_schema["paths"].items():
+        if path_name.startswith("/ai"):
+            for method in path_item.values():
+                if isinstance(method, dict):
+                    method.setdefault("security", []).append({"BearerAuth": []})
     app.openapi_schema = openapi_schema
     return app.openapi_schema
 
