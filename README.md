@@ -31,13 +31,39 @@ OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1
 
 The client sends the required `x-opencode-session` and `User-Agent` headers automatically.
 
-If you change `AI_EMBEDDING_MODEL`, rebuild the Upstash Vector embeddings:
+If you change `AI_EMBEDDING_MODEL`, rebuild the vector embeddings:
 
 ```bash
 python -m app.reindex_vectors
 ```
 
 Free-tier OpenCode models only work inside the OpenCode client, so this backend needs a paid Console model or an OpenCode Go plan.
+
+## Vector and search backends
+
+The services support both the old Upstash setup and the self-hosted stack:
+
+```env
+VECTOR_BACKEND=upstash   # or qdrant
+SEARCH_BACKEND=upstash   # or meilisearch
+```
+
+Self-hosted configuration:
+
+```env
+QDRANT_URL=http://127.0.0.1:6333
+QDRANT_API_KEY=...
+QDRANT_COLLECTION=transactions
+EMBEDDING_DIMENSIONS=1536
+
+MEILISEARCH_URL=http://127.0.0.1:7700
+MEILISEARCH_API_KEY=...
+MEILISEARCH_INDEX=transactions
+```
+
+After switching `VECTOR_BACKEND` to `qdrant`, run the reindex command to populate the
+new collection. The old Upstash variables can remain during validation and be
+removed after cutover.
 
 ## PM2 Process Setup (EC2 Instance)
 

@@ -17,8 +17,8 @@ class AIExtractionService:
     def __init__(self, db: OrmSession):
         self.db = db
         self.vector_store_service = VectorStoreService(db_session=db)
-        from app.services.upstash_search_service import UpstashSearchService
-        self.upstash_search_service = UpstashSearchService()
+        from app.services.search_index_service import SearchIndexService
+        self.search_index_service = SearchIndexService()
 
     def get_user_categories(self, user_id: int) -> List[Category]:
         return self.db.query(Category).filter(Category.user_id == user_id).all()
@@ -118,7 +118,7 @@ class AIExtractionService:
                         self.vector_store_service.update_transaction_in_store(transaction_obj, str(user_id))
                         # Sync to Upstash Search
                         try:
-                            self.upstash_search_service.upsert_transaction(transaction_obj)
+                            self.search_index_service.upsert_transaction(transaction_obj)
                         except Exception as e_us:
                             logger.error(f"Failed to upsert transaction {transaction_obj.id} to Upstash Search for user {user_id}: {e_us}")
                         results.append(transaction_obj)
@@ -129,7 +129,7 @@ class AIExtractionService:
                         self.vector_store_service.delete_transaction_from_store(matched_id, str(user_id))
                         # Remove from Upstash Search
                         try:
-                            self.upstash_search_service.delete_transaction(matched_id)
+                            self.search_index_service.delete_transaction(matched_id, user_id)
                         except Exception as e_us:
                             logger.error(f"Failed to delete transaction {matched_id} from Upstash Search for user {user_id}: {e_us}")
                         logger.info(f"Transaction {matched_id} deleted for user {user_id} from both SQL, vector DB, and Upstash Search.")
@@ -153,7 +153,7 @@ class AIExtractionService:
                         logger.error(f"CRITICAL: Failed to add transaction {new_transaction.id} to vector store for user {user_id} after DB commit: {e_vs}. Data might be inconsistent.")
                     # Sync to Upstash Search
                     try:
-                        self.upstash_search_service.upsert_transaction(new_transaction)
+                        self.search_index_service.upsert_transaction(new_transaction)
                     except Exception as e_us:
                         logger.error(f"Failed to upsert transaction {new_transaction.id} to Upstash Search for user {user_id}: {e_us}")
                     results.append(new_transaction)
