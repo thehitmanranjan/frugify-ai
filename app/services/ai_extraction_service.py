@@ -9,6 +9,7 @@ from app.llm.ai_extraction_openai import extract_transactions
 from app.services.vector_store_service import VectorStoreService # New import
 import logging
 import datetime # Import datetime for date conversion
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +36,11 @@ class AIExtractionService:
 
     def create_transactions_from_text(self, text: str, user_id: int, source: str = None):
         user_specific_categories = self.get_user_categories(user_id)
-        category_names = [f"{c.name} ({c.type})" for c in user_specific_categories]
+        category_names = [c.name for c in user_specific_categories]
 
         if not category_names:
             default_categories = self.db.query(Category).filter(Category.is_default == True).all()
-            category_names.extend([f"{c.name} ({c.type})" for c in default_categories])
+            category_names.extend([c.name for c in default_categories])
             if category_names:
                  logger.info(f"User {user_id} has no specific categories, using default categories for extraction: {category_names}")
 
@@ -60,6 +61,13 @@ class AIExtractionService:
                 continue
             transaction_type = t_data.get('transaction_type', 'create')
             category_name = t_data.get('category')
+            if category_name:
+                category_name = re.sub(
+                    r"\s*\((income|expense)\)\s*$",
+                    "",
+                    str(category_name),
+                    flags=re.IGNORECASE,
+                ).strip()
             if not category_name:
                 logger.warning(f"Skipping transaction due to missing category name in extracted data for user {user_id}: {t_data}")
                 continue

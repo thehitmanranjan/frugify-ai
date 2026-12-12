@@ -2,32 +2,33 @@
 from sqlalchemy.orm import Session
 from app.services.vector_store_service import VectorStoreService, transaction_to_string
 from app.llm.memory_manager import MemoryManager
+from app.llm.ai_client import (
+    OPENCODE_API_KEY,
+    OPENCODE_BASE_URL,
+    AI_CHAT_MODEL,
+    get_ai_headers,
+)
 from langchain_openai import ChatOpenAI
 from langchain.schema import SystemMessage, HumanMessage
 import datetime
-import re
-from app.models.transaction import Transaction
-from sqlalchemy import extract, func
 import logging
-import os
-from dotenv import load_dotenv
 
-load_dotenv()
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 logger = logging.getLogger(__name__)
 
 memory_manager = MemoryManager(default_max_messages=10)
 
-if not OPENAI_API_KEY:
-    logger.error("OPENAI_API_KEY not found at startup. The /ask endpoint functionality will be impaired.")
+try:
+    chat_model = ChatOpenAI(
+        api_key=OPENCODE_API_KEY,
+        base_url=OPENCODE_BASE_URL,
+        model_name=AI_CHAT_MODEL,
+        temperature=0,
+        default_headers=get_ai_headers(),
+    )
+    logger.info(f"OpenCode chat model initialized: {AI_CHAT_MODEL}")
+except Exception as e:
+    logger.error(f"Failed to initialize OpenCode chat model: {e}", exc_info=True)
     chat_model = None
-else:
-    try:
-        chat_model = ChatOpenAI(api_key=OPENAI_API_KEY, model_name="gpt-4.1-mini")
-        logger.info("ChatOpenAI model initialized successfully.")
-    except Exception as e:
-        logger.error(f"Failed to initialize ChatOpenAI: {e}", exc_info=True)
-        chat_model = None
 
 async def ask_financial_query_logic(user_id_str: str, user_query: str, db: Session, chat_history_messages: list):
     today = datetime.date.today()

@@ -5,7 +5,7 @@ from app.models.transaction import Transaction
 from app.models.category import Category
 from sqlalchemy.orm import Session
 import logging
-from openai import OpenAI
+from app.llm.ai_client import get_ai_client, AI_EMBEDDING_MODEL
 
 # Configure basic logging
 logging.basicConfig(level=logging.INFO)
@@ -15,13 +15,9 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 UPSTASH_VECTOR_REST_URL = os.getenv("UPSTASH_VECTOR_REST_URL")
 UPSTASH_VECTOR_REST_TOKEN = os.getenv("UPSTASH_VECTOR_REST_TOKEN")
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
 if not UPSTASH_VECTOR_REST_URL or not UPSTASH_VECTOR_REST_TOKEN:
     raise ValueError("UPSTASH_VECTOR_REST_URL and UPSTASH_VECTOR_REST_TOKEN must be set in environment variables.")
-
-if not OPENAI_API_KEY:
-    raise ValueError("OPENAI_API_KEY not found in environment variables.")
 
 
 def transaction_to_string(transaction: Transaction, db: Session) -> str:
@@ -46,23 +42,27 @@ class VectorStoreService:
     def __init__(self, db_session: Session):
         try:
             self.index = Index(url=UPSTASH_VECTOR_REST_URL, token=UPSTASH_VECTOR_REST_TOKEN)
-            self.openai_client = OpenAI(api_key=OPENAI_API_KEY)
+            self.ai_client = get_ai_client()
         except Exception as e:
-            logger.error(f"Failed to initialize Upstash Vector Index or OpenAI client: {e}")
+            logger.error(f"Failed to initialize Upstash Vector Index or AI client: {e}")
             raise
         self.db = db_session
 
-    def _get_embedding(self, text: str) -> list[float]:
-        """Generate embedding using OpenAI API"""
+    def _get_embeddings(self, texts: list[str]) -> list[list[float]]:
+        """Generate embeddings in one request through the configured provider."""
         try:
-            response = self.openai_client.embeddings.create(
-                model="text-embedding-ada-002",
-                input=text
+            response = self.ai_client.embeddings.create(
+                model=AI_EMBEDDING_MODEL,
+                input=texts
             )
-            return response.data[0].embedding
+            ordered = sorted(response.data, key=lambda item: item.index)
+            return [item.embedding for item in ordered]
         except Exception as e:
-            logger.error(f"Error generating embedding: {e}")
+            logger.error(f"Error generating embeddings: {e}")
             raise
+
+    def _get_embedding(self, text: str) -> list[float]:
+        return self._get_embeddings([text])[0]
 
     def _get_vector_id(self, transaction_id: int, user_id: str) -> str:
         """Generate a unique vector ID for the transaction"""
@@ -112,6 +112,47 @@ class VectorStoreService:
         except Exception as e:
             logger.error(f"Error querying Upstash Vector for user {user_id} with query '{query}': {e}")
             return []
+
+    def add_transactions_to_store_batch(
+        self,
+        transactions: list[Transaction],
+        user_id: str,
+        batch_size: int = 100,
+    ) -> int:
+        """Upsert many transactions using batched embedding requests."""
+        upserted = 0
+
+        for start in range(0, len(transactions), batch_size):
+            batch = transactions[start : start + batch_size]
+            documents = [
+                transaction_to_string(transaction, self.db) for transaction in batch
+            ]
+            embeddings = self._get_embeddings(documents)
+            vectors = [
+                {
+                    "id": self._get_vector_id(transaction.id, user_id),
+                    "vector": embedding,
+                    "metadata": {
+                        "user_id": user_id,
+                        "transaction_id": str(transaction.id),
+                        "content": document,
+                    },
+                }
+                for transaction, embedding, document in zip(
+                    batch, embeddings, documents
+                )
+            ]
+
+            self.index.upsert(vectors=vectors)
+            upserted += len(vectors)
+            logger.info(
+                "Reindexed %s/%s transactions for user %s",
+                upserted,
+                len(transactions),
+                user_id,
+            )
+
+        return upserted
 
     def update_transaction_in_store(self, transaction: Transaction, user_id: str):
         """

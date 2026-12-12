@@ -1,18 +1,10 @@
-import openai
-import os
-from dotenv import load_dotenv
+import json
+import re
 import datetime
 import pytz
+from app.llm.ai_client import get_ai_client, AI_EXTRACTION_MODEL
 
-# Load environment variables from .env file
-load_dotenv()
-
-# Fetch OpenAI API key from environment variable
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-if not OPENAI_API_KEY:
-    raise ValueError("OPENAI_API_KEY not found in environment variables. Please set it in your .env file.")
-
-client = openai.OpenAI(api_key=OPENAI_API_KEY)
+client = get_ai_client()
 
 
 def extract_transactions(text, categories, source=None):
@@ -104,15 +96,27 @@ Input Text:
         prompt += text + '\n"""'
 
     response = client.chat.completions.create(
-        model="gpt-4.1-mini",
+        model=AI_EXTRACTION_MODEL,
         messages=[{"role": "user", "content": prompt}],
-        temperature=0
+        temperature=0,
     )
 
-    import json
     try:
-        transactions_json = response.choices[0].message.content
-        return json.loads(transactions_json)
+        content = response.choices[0].message.content or ""
+        # Some models wrap JSON in markdown fences or add a short preamble.
+        fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", content, re.IGNORECASE)
+        candidate = fenced.group(1) if fenced else content
+        first_array = candidate.find("[")
+        last_array = candidate.rfind("]")
+        if first_array != -1 and last_array > first_array:
+            candidate = candidate[first_array : last_array + 1]
+
+        parsed = json.loads(candidate.strip())
+        if isinstance(parsed, dict):
+            if isinstance(parsed.get("transactions"), list):
+                return parsed["transactions"]
+            return [parsed]
+        return parsed
     except Exception as e:
         print("Failed to parse JSON:", e)
         print("Raw response:", response.choices[0].message.content)

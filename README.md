@@ -9,6 +9,36 @@ python -m app.consumer.bullmq_consumer
 ```
 Run the above command to start the application.
 
+## AI provider
+
+The service uses the OpenCode Console OpenAI-compatible inference API. Configure it in `.env`:
+
+```env
+OPENCODE_API_KEY=oc_sk_...
+OPENCODE_BASE_URL=https://opencode.ai/inference/openai/v1
+OPENCODE_SESSION_ID=frugify-ai-backend
+AI_MODEL=deepseek-v4.1-flash
+AI_EMBEDDING_MODEL=text-embedding-3-small
+```
+
+`AI_CHAT_MODEL` and `AI_EXTRACTION_MODEL` can override `AI_MODEL` separately.
+
+If you use an OpenCode Go subscription, set:
+
+```env
+OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1
+```
+
+The client sends the required `x-opencode-session` and `User-Agent` headers automatically.
+
+If you change `AI_EMBEDDING_MODEL`, rebuild the Upstash Vector embeddings:
+
+```bash
+python -m app.reindex_vectors
+```
+
+Free-tier OpenCode models only work inside the OpenCode client, so this backend needs a paid Console model or an OpenCode Go plan.
+
 ## PM2 Process Setup (EC2 Instance)
 
 To start PM2 processes on EC2 instance with environment variables:
