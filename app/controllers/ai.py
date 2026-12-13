@@ -56,9 +56,80 @@ class CreateTransactionRequest(BaseModel):
     text: str
     source: str = None  # Optional field to indicate the source type
 
+class PreviewTransactionsRequest(BaseModel):
+    text: str
+    source: str = None
+
+class ReviewedTransaction(BaseModel):
+    transaction_type: str = "create"
+    amount: float | None = None
+    transaction_date: str | None = None
+    description: str | None = None
+    category_id: int | None = None
+    category_name: str | None = None
+    matched_transaction_id: int | None = None
+    client_ref: str | None = None
+
+class ApplyTransactionsRequest(BaseModel):
+    transactions: list[ReviewedTransaction]
+
 class NotTransactionMessage(BaseModel):
     message: str
     text: str
+
+
+@router.post("/previewTransactions", summary="Extract transactions for review without saving")
+def preview_transactions(
+    request: PreviewTransactionsRequest,
+    db: Session = Depends(get_db),
+    payload: dict = Depends(verify_jwt_token),
+):
+    text = (request.text or "").strip()
+    user_id_from_token = payload.get("id")
+    if not text:
+        raise HTTPException(status_code=400, detail="Text for transaction extraction is required.")
+    if not user_id_from_token:
+        raise HTTPException(status_code=401, detail="User ID not found in token.")
+    try:
+        user_id = int(user_id_from_token)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid user ID format in token.")
+
+    service = AIExtractionService(db)
+    try:
+        items = service.parse_transactions_from_text(text, user_id, source=request.source)
+    except Exception as e:
+        logger.error(f"Error previewing transactions for user {user_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Could not extract transactions.")
+
+    return {"dry_run": True, "transactions": items}
+
+
+@router.post("/applyTransactions", summary="Save reviewed transactions")
+def apply_transactions(
+    request: ApplyTransactionsRequest,
+    db: Session = Depends(get_db),
+    payload: dict = Depends(verify_jwt_token),
+):
+    user_id_from_token = payload.get("id")
+    if not user_id_from_token:
+        raise HTTPException(status_code=401, detail="User ID not found in token.")
+    try:
+        user_id = int(user_id_from_token)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid user ID format in token.")
+
+    if not request.transactions:
+        raise HTTPException(status_code=400, detail="No transactions supplied.")
+
+    service = AIExtractionService(db)
+    try:
+        results = service.apply_reviewed_transactions(user_id, request.transactions)
+    except Exception as e:
+        logger.error(f"Error applying transactions for user {user_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Could not save transactions.")
+
+    return {"results": results}
 
 @router.post("/createTransaction", response_model=List[Union[TransactionOut, NotTransactionMessage]], summary="Extract and create transactions from text", response_description="List of created transactions or not a transaction message")
 def create_transaction_ai(
