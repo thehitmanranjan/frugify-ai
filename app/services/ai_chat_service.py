@@ -299,6 +299,16 @@ You have two sources of information:
 
 Ignore any earlier chat message that claims the user's data is unavailable; always prefer the computed summary below.
 
+Formatting (the app renders Markdown):
+- Reply in Markdown. Start with a one-sentence direct answer.
+- When listing 3 or more categories, amounts or items, use a compact Markdown table with at most three columns, for example:
+  | Category | Spent | Share |
+  | --- | ---: | ---: |
+  | Family | ₹33,221 | 49% |
+- Use **bold** only for the single most important number.
+- Avoid headings and long paragraphs. Keep answers under ~140 words unless the user asks for detail.
+- Round money to whole rupees inside tables; give exact values only when the user asks for them.
+
 Computed transaction summary:
 {period_context}
 
