@@ -300,6 +300,7 @@ def _period_filter(user_id: int, start: date, end_exclusive: date):
         Transaction.user_id == user_id,
         Transaction.date >= _ist_boundary(start),
         Transaction.date < _ist_boundary(end_exclusive),
+        Transaction.deleted_at.is_(None),
     )
 
 

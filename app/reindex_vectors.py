@@ -23,7 +23,10 @@ def main() -> None:
     try:
         vector_store = VectorStoreService(db_session=db)
         transactions = (
-            db.query(Transaction).filter(Transaction.user_id.isnot(None)).all()
+            db.query(Transaction).filter(
+                Transaction.user_id.isnot(None),
+                Transaction.deleted_at.is_(None),
+            ).all()
         )
 
         by_user: dict[str, list[Transaction]] = {}

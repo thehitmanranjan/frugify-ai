@@ -103,6 +103,7 @@ class AIExtractionService:
                     transaction_obj = self.db.query(Transaction).filter(
                         Transaction.id == int(matched_id),
                         Transaction.user_id == user_id,
+                        Transaction.deleted_at.is_(None),
                     ).first()
                     if not transaction_obj:
                         logger.warning(
