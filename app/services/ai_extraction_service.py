@@ -49,14 +49,21 @@ class AIExtractionService:
         return None
 
     def _source_category_names(self, user_id: int) -> List[str]:
-        names = [category.name for category in self.get_user_categories(user_id) if category.name]
-        if not names:
-            names = [
-                category.name
-                for category in self.db.query(Category).filter(Category.is_default == True).all()
-                if category.name
-            ]
-        return names
+        """Unique category names for the prompt: the user's own first, then defaults."""
+        seen = set()
+        names: List[str] = []
+
+        def add(categories):
+            for category in categories:
+                name = (category.name or "").strip()
+                key = name.lower()
+                if name and key not in seen:
+                    seen.add(key)
+                    names.append(name)
+
+        add(self.get_user_categories(user_id))
+        add(self.db.query(Category).filter(Category.is_default == True).all())
+        return names[:120]
 
     def _category_is_allowed(self, user_id: int, category_id) -> bool:
         if not category_id:
