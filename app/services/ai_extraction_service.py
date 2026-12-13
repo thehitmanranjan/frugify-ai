@@ -88,24 +88,26 @@ class AIExtractionService:
                     transaction_date = datetime.date.today()
 
                 if transaction_type in ["edit", "delete"]:
-                    # 1. Query vector DB for the most relevant transaction and get its ID
+                    # 1. Find the most relevant transaction in the vector store
+                    # (works for both the Qdrant and Upstash backends).
                     query_string = t_data.get('description', '')
-                    matched_docs = self.vector_store_service.query_store(query_string, str(user_id), n_results=1)
-                    if not matched_docs:
-                        logger.warning(f"No matching transaction found in vector DB for user {user_id} to {transaction_type}. Data: {t_data}")
+                    matched_id = self.vector_store_service.get_most_similar_transaction_id(
+                        query_string, str(user_id)
+                    )
+                    if not matched_id:
+                        logger.warning(
+                            f"No matching transaction found in vector store for user {user_id} to {transaction_type}. Data: {t_data}"
+                        )
                         continue
-                    # Get the transaction ID from the vector DB (ids are stored as string)
-                    collection = self.vector_store_service.get_or_create_collection(str(user_id))
-                    results_vec = collection.query(query_texts=[query_string], n_results=1)
-                    matched_ids = results_vec.get('ids', [[]])[0]
-                    if not matched_ids:
-                        logger.warning(f"No matching transaction ID found in vector DB for user {user_id} to {transaction_type}. Data: {t_data}")
-                        continue
-                    matched_id = matched_ids[0]
-                    # 2. Edit or delete in SQL DB
-                    transaction_obj = self.db.query(Transaction).filter(Transaction.id == int(matched_id)).first()
+                    # 2. Edit or delete in SQL DB, scoped to the same user
+                    transaction_obj = self.db.query(Transaction).filter(
+                        Transaction.id == int(matched_id),
+                        Transaction.user_id == user_id,
+                    ).first()
                     if not transaction_obj:
-                        logger.warning(f"Transaction ID {matched_id} not found in SQL DB for user {user_id} to {transaction_type}.")
+                        logger.warning(
+                            f"Transaction ID {matched_id} not found for user {user_id} to {transaction_type}."
+                        )
                         continue
                     if transaction_type == "edit":
                         transaction_obj.amount = amount
