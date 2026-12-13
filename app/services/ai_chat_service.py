@@ -32,11 +32,38 @@ IST = timezone(timedelta(hours=5, minutes=30))
 # totals are computed over the full period regardless of this cap.
 MAX_SUMMARY_TRANSACTIONS = 120
 
-_MONTH_LOOKUP = {
-    name.lower(): number for number, name in enumerate(calendar.month_name) if name
-}
+# How many distinct periods (e.g. for a comparison question) get a summary.
+MAX_SUMMARY_PERIODS = 3
 
-_MONTH_PATTERN = "|".join(_MONTH_LOOKUP)
+_MONTH_LOOKUP: dict[str, int] = {}
+for _number, _name in enumerate(calendar.month_name):
+    if _name:
+        _MONTH_LOOKUP[_name.lower()] = _number
+for _number, _name in enumerate(calendar.month_abbr):
+    if _name:
+        _MONTH_LOOKUP[_name.lower()] = _number
+
+_MONTH_PATTERN = "|".join(sorted(_MONTH_LOOKUP, key=len, reverse=True))
+
+_SEPARATOR = r"(?:-|–|—|to|until|through)"
+
+_ISO_RANGE_RE = re.compile(
+    rf"\b(\d{{4}})-(\d{{2}})-(\d{{2}})\s*{_SEPARATOR}\s*"
+    rf"(\d{{4}})-(\d{{2}})-(\d{{2}})\b"
+)
+_CROSS_MONTH_RANGE_RE = re.compile(
+    rf"\b({_MONTH_PATTERN})\s+(\d{{1,2}})(?:,?\s*(\d{{4}}))?\s*{_SEPARATOR}\s*"
+    rf"({_MONTH_PATTERN})\s+(\d{{1,2}})(?:,?\s*(\d{{4}}))?\b"
+)
+_MONTH_FIRST_RANGE_RE = re.compile(
+    rf"\b({_MONTH_PATTERN})\s+(\d{{1,2}})\s*{_SEPARATOR}\s*"
+    rf"(\d{{1,2}})(?:,?\s*(\d{{4}}))?\b"
+)
+_DAY_FIRST_RANGE_RE = re.compile(
+    rf"\b(\d{{1,2}})\s*{_SEPARATOR}\s*(\d{{1,2}})\s+"
+    rf"({_MONTH_PATTERN})(?:,?\s*(\d{{4}}))?\b"
+)
+_MONTH_ONLY_RE = re.compile(rf"\b({_MONTH_PATTERN})\b(?:\s+(\d{{4}}))?")
 
 try:
     chat_model = ChatOpenAI(
@@ -50,6 +77,19 @@ try:
 except Exception as e:
     logger.error(f"Failed to initialize OpenCode chat model: {e}", exc_info=True)
     chat_model = None
+
+
+def _month_number(token: str) -> int:
+    return _MONTH_LOOKUP[token.lower()]
+
+
+def _default_year(month: int, today: date) -> int:
+    """Year to assume for a month mentioned without one (most recent past)."""
+    return today.year if month <= today.month else today.year - 1
+
+
+def _valid_day(year: int, month: int, day: int) -> bool:
+    return 1 <= day <= calendar.monthrange(year, month)[1]
 
 
 def _month_bounds(year: int, month: int) -> tuple[date, date]:
@@ -70,71 +110,185 @@ def _period_label(start: date, end_exclusive: date) -> str:
     return f"{start.strftime('%d %b %Y')} to {last_day.strftime('%d %b %Y')}"
 
 
-def detect_period(query: str, today: date | None = None) -> tuple[date, date, str] | None:
-    """Detect the time period a question refers to.
+def _make_period(start: date, end_inclusive: date):
+    if end_inclusive < start:
+        return None
+    end_exclusive = end_inclusive + timedelta(days=1)
+    return start, end_exclusive, _period_label(start, end_exclusive)
 
-    Returns (start_date, end_date_exclusive, label) or None when the question
-    has no explicit time reference.
-    """
-    today = today or datetime.now(IST).date()
-    text = (query or "").lower()
+
+def _month_period(year: int, month: int):
+    start, end = _month_bounds(year, month)
+    return start, end, _period_label(start, end)
+
+
+def _range_from_iso(match: re.Match, _today: date):
+    try:
+        start = date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        end_inclusive = date(int(match.group(4)), int(match.group(5)), int(match.group(6)))
+    except ValueError:
+        return None
+    return _make_period(start, end_inclusive)
+
+
+def _range_from_month_first(match: re.Match, today: date):
+    month = _month_number(match.group(1))
+    day1, day2 = int(match.group(2)), int(match.group(3))
+    year = int(match.group(4)) if match.group(4) else _default_year(month, today)
+    if day2 < day1 or not _valid_day(year, month, day1) or not _valid_day(year, month, day2):
+        return None
+    return _make_period(date(year, month, day1), date(year, month, day2))
+
+
+def _range_from_day_first(match: re.Match, today: date):
+    day1, day2 = int(match.group(1)), int(match.group(2))
+    month = _month_number(match.group(3))
+    year = int(match.group(4)) if match.group(4) else _default_year(month, today)
+    if day2 < day1 or not _valid_day(year, month, day1) or not _valid_day(year, month, day2):
+        return None
+    return _make_period(date(year, month, day1), date(year, month, day2))
+
+
+def _range_from_cross_month(match: re.Match, today: date):
+    month1, month2 = _month_number(match.group(1)), _month_number(match.group(4))
+    day1, day2 = int(match.group(2)), int(match.group(5))
+    year1_token, year2_token = match.group(3), match.group(6)
+
+    if year1_token and year2_token:
+        year1, year2 = int(year1_token), int(year2_token)
+    elif year1_token:
+        year1 = int(year1_token)
+        year2 = year1 + 1 if month2 < month1 else year1
+    elif year2_token:
+        year2 = int(year2_token)
+        year1 = year2 - 1 if month1 > month2 else year2
+    else:
+        year1 = _default_year(month1, today)
+        year2 = year1 + 1 if month2 < month1 else year1
+
+    if not _valid_day(year1, month1, day1) or not _valid_day(year2, month2, day2):
+        return None
+    return _make_period(date(year1, month1, day1), date(year2, month2, day2))
+
+
+_EXPLICIT_RANGE_PATTERNS = (
+    (_ISO_RANGE_RE, _range_from_iso),
+    (_CROSS_MONTH_RANGE_RE, _range_from_cross_month),
+    (_MONTH_FIRST_RANGE_RE, _range_from_month_first),
+    (_DAY_FIRST_RANGE_RE, _range_from_day_first),
+)
+
+
+def _spans_overlap(first: tuple[int, int], second: tuple[int, int]) -> bool:
+    return first[0] < second[1] and second[0] < first[1]
+
+
+def _collect_explicit_ranges(text: str, today: date):
+    periods = []
+    spans: list[tuple[int, int]] = []
+    for pattern, handler in _EXPLICIT_RANGE_PATTERNS:
+        for match in pattern.finditer(text):
+            period = handler(match, today)
+            if period:
+                periods.append(period)
+                spans.append(match.span())
+    return periods, spans
+
+
+def _collect_keyword_periods(
+    text: str, today: date, excluded_spans: list[tuple[int, int]]
+):
+    periods = []
+
+    def add(period):
+        if period:
+            periods.append(period)
 
     if re.search(r"\btoday\b", text):
-        return today, today + timedelta(days=1), "Today"
+        add(_make_period(today, today))
 
     if re.search(r"\byesterday\b", text):
-        start = today - timedelta(days=1)
-        return start, start + timedelta(days=1), "Yesterday"
+        add(_make_period(today - timedelta(days=1), today - timedelta(days=1)))
 
     if re.search(r"\b(?:last|previous)\s+week\b", text):
         this_monday = today - timedelta(days=today.weekday())
-        start = this_monday - timedelta(days=7)
-        return start, this_monday, _period_label(start, this_monday)
+        add(_make_period(this_monday - timedelta(days=7), this_monday - timedelta(days=1)))
 
     if re.search(r"\b(?:this|current)\s+week\b", text):
         start = today - timedelta(days=today.weekday())
-        return start, start + timedelta(days=7), "This week"
+        add(_make_period(start, start + timedelta(days=6)))
 
     match = re.search(r"\b(?:last|past)\s+(\d{1,3})\s+days?\b", text)
     if match:
         days = max(1, min(int(match.group(1)), 366))
-        start = today - timedelta(days=days - 1)
-        return start, today + timedelta(days=1), f"Last {days} days"
+        add(_make_period(today - timedelta(days=days - 1), today))
 
     if re.search(r"\b(?:last|previous)\s+month\b", text):
         if today.month > 1:
-            year, month = today.year, today.month - 1
+            add(_month_period(today.year, today.month - 1))
         else:
-            year, month = today.year - 1, 12
-        start, end = _month_bounds(year, month)
-        return start, end, _period_label(start, end)
+            add(_month_period(today.year - 1, 12))
 
     if re.search(r"\b(?:this|current)\s+month\b", text):
-        start, end = _month_bounds(today.year, today.month)
-        return start, end, _period_label(start, end)
+        add(_month_period(today.year, today.month))
 
     if re.search(r"\b(?:last|previous)\s+year\b", text):
-        start = date(today.year - 1, 1, 1)
-        end = date(today.year, 1, 1)
-        return start, end, str(today.year - 1)
+        add((date(today.year - 1, 1, 1), date(today.year, 1, 1), str(today.year - 1)))
 
     if re.search(r"\b(?:this|current)\s+year\b", text):
-        start = date(today.year, 1, 1)
-        end = date(today.year + 1, 1, 1)
-        return start, end, str(today.year)
+        add((date(today.year, 1, 1), date(today.year + 1, 1, 1), str(today.year)))
 
-    match = re.search(rf"\b({_MONTH_PATTERN})\b(?:\s+(?:of\s+)?(\d{{4}}))?", text)
-    if match:
-        month = _MONTH_LOOKUP[match.group(1)]
-        if match.group(2):
-            year = int(match.group(2))
-        else:
-            # "in March" said in December means the most recent March.
-            year = today.year if month <= today.month else today.year - 1
-        start, end = _month_bounds(year, month)
-        return start, end, _period_label(start, end)
+    # Bare month names ("in November", "November 2026"). Skip any that are part
+    # of an explicit range like "Dec 1-13 2025".
+    for match in _MONTH_ONLY_RE.finditer(text):
+        if any(_spans_overlap(match.span(), span) for span in excluded_spans):
+            continue
+        month = _month_number(match.group(1))
+        year = int(match.group(2)) if match.group(2) else _default_year(month, today)
+        add(_month_period(year, month))
 
-    return None
+    return periods
+
+
+def detect_periods(
+    query: str, today: date | None = None
+) -> list[tuple[date, date, str]]:
+    """Detect every time period a question refers to.
+
+    Returns a list of (start_date, end_exclusive, label). A comparison question
+    such as "Dec 1-13 2025 vs this year" yields two periods.
+    """
+    today = today or datetime.now(IST).date()
+    text = (query or "").lower()
+    if not text:
+        return []
+
+    explicit, spans = _collect_explicit_ranges(text, today)
+    keyword = _collect_keyword_periods(text, today, spans)
+
+    unique: dict[tuple[date, date], tuple[date, date, str]] = {}
+    for period in explicit + keyword:
+        unique[(period[0], period[1])] = period
+
+    # Drop a broad period that merely contains a narrower explicit one
+    # (e.g. "December 2026" when "Dec 1-13 2025" was asked for).
+    ordered = sorted(unique.values(), key=lambda item: (item[1] - item[0]).days)
+    kept = []
+    for period in ordered:
+        if any(
+            kept_start >= period[0] and kept_end <= period[1]
+            for kept_start, kept_end, _ in kept
+        ):
+            continue
+        kept.append(period)
+
+    return sorted(kept, key=lambda item: item[0])[:MAX_SUMMARY_PERIODS]
+
+
+def detect_period(query: str, today: date | None = None):
+    """Backwards compatible single-period helper."""
+    periods = detect_periods(query, today)
+    return periods[0] if periods else None
 
 
 def _ist_boundary(day: date) -> datetime:
@@ -264,26 +418,35 @@ async def ask_financial_query_logic(
         else "No specific transactions found related to your current query."
     )
 
-    # Questions such as "where did I spend most this month?" need real,
-    # date-filtered data. Vector search alone only returns a few loosely
-    # similar transactions, so compute a summary for the relevant period.
-    period = detect_period(user_query, today)
-    if period is None:
+    # Questions such as "where did I spend most this month?" or comparisons
+    # ("Dec 1-13 2025 vs this year") need real, date-filtered data. Vector
+    # search alone only returns a few loosely similar transactions.
+    periods = detect_periods(user_query, today)
+    if not periods:
         # Spending questions without an explicit period are about this month.
-        start, end = _month_bounds(today.year, today.month)
-        period = (start, end, _period_label(start, end))
+        periods = [_month_period(today.year, today.month)]
 
+    summary_sections: list[str] = []
     try:
-        period_context = _build_period_context(db, int(user_id_str), *period)
+        user_id = int(user_id_str)
     except (TypeError, ValueError):
         logger.error("Invalid user id %r for period summary", user_id_str)
-        period_context = ""
-    except Exception as e:
-        logger.error(
-            f"Error building transaction summary for user {user_id_str}: {e}",
-            exc_info=True,
-        )
-        period_context = "The transaction summary could not be computed right now."
+        user_id = None
+
+    if user_id is not None:
+        for start, end, label in periods:
+            try:
+                summary_sections.append(
+                    _build_period_context(db, user_id, start, end, label)
+                )
+            except Exception as e:
+                logger.error(
+                    f"Error building transaction summary for user {user_id_str} ({label}): {e}",
+                    exc_info=True,
+                )
+    period_context = "\n\n".join(
+        section for section in summary_sections if section
+    ) or "The transaction summary could not be computed right now."
 
     today_date_str = today.isoformat()
     system_prompt_content = f"""
@@ -294,22 +457,29 @@ Today's date is {today_date_str}. The user's local timezone is Asia/Kolkata (IST
 The user's query may have minor transcription or spelling mistakes due to automated voice-to-text conversion. Use contextual reasoning to correct such errors where possible before answering.
 
 You have two sources of information:
-1. A computed transaction summary for the relevant period, taken directly from the user's database. Treat it as authoritative for totals, category rankings, counts and the transactions it lists. If it says the period has no transactions, say so; otherwise never claim that the user's transactions for that period are missing.
+1. Computed transaction summaries for the relevant period(s), taken directly from the user's database. Treat them as authoritative for totals, category rankings, counts and the transactions they list. If a summary says a period has no transactions, say so; otherwise never claim that the user's transactions for that period are missing.
 2. Potentially relevant transactions retrieved by semantic search. They may be incomplete, duplicated, or outside the period; use them only as supporting detail.
 
-Ignore any earlier chat message that claims the user's data is unavailable; always prefer the computed summary below.
+Ignore any earlier chat message that claims the user's data is unavailable; always prefer the computed summaries below.
+
+If more than one period summary is provided, the user is comparing periods. Compare them directly and fairly, using the same metric for each period, and state the period dates explicitly. Do not compare a partial sample with a full period.
 
 Formatting (the app renders Markdown):
 - Reply in Markdown. Start with a one-sentence direct answer.
-- When listing 3 or more categories, amounts or items, use a compact Markdown table with at most three columns, for example:
+- Use a compact Markdown table with at most three columns for category breakdowns or period comparisons, for example:
   | Category | Spent | Share |
   | --- | ---: | ---: |
   | Family | ₹33,221 | 49% |
+  or:
+  | Period | Food spend | Orders |
+  | --- | ---: | ---: |
+  | 1–13 Dec 2025 | ₹6,240 | 21 |
+- Keep table headers short (one or two words) so they fit on a phone.
 - Use **bold** only for the single most important number.
 - Avoid headings and long paragraphs. Keep answers under ~140 words unless the user asks for detail.
 - Round money to whole rupees inside tables; give exact values only when the user asks for them.
 
-Computed transaction summary:
+Computed transaction summaries:
 {period_context}
 
 Context from potentially relevant transactions (if any):
